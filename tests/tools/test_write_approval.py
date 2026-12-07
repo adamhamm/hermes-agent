@@ -160,7 +160,7 @@ def test_handle_approve_mirrors_to_configured_external_provider(hermes_home, mon
     MemoryManager.build_standalone() fix in _approve()."""
     from hermes_cli.write_approval_commands import handle_pending_subcommand
     from tools.memory_tool import MemoryStore
-    from tools import write_approval as wa
+    from approval import write_approval as wa
     import hermes_cli.config as cfg
 
     c = cfg.load_config()
@@ -189,7 +189,7 @@ def test_handle_approve_skips_mirror_for_staged_batch_replace_on_target_error(he
     call — only successfully-committed mutating ops reach the provider."""
     from hermes_cli.write_approval_commands import handle_pending_subcommand
     from tools.memory_tool import MemoryStore
-    from tools import write_approval as wa
+    from approval import write_approval as wa
     import hermes_cli.config as cfg
 
     c = cfg.load_config()
@@ -210,7 +210,7 @@ def test_handle_approve_without_provider_configured_still_applies_locally(hermes
     build_standalone() returns None and the approve path is a no-op for mirroring."""
     from hermes_cli.write_approval_commands import handle_pending_subcommand
     from tools.memory_tool import MemoryStore
-    from tools import write_approval as wa
+    from approval import write_approval as wa
     store = MemoryStore(); store.load_from_disk()
     wa.stage_write("memory", {"action": "add", "target": "user", "content": "local only"},
                    summary="local only", origin="foreground")
