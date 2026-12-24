@@ -234,7 +234,8 @@ _BYTE_SIZE_SUBJECT = re.compile(
 _BYTE_SIZE_OVERFLOW = re.compile(r"exceed|too large|too big|payload is below")
 # Token-cap / TPM wording (not a bare mention of "tokens" inside a byte cap like "Reduce images or tokens").
 _TOKEN_COUNT = re.compile(r"\(tpm\)|\b(?:\d[\d,]*[km]?\s*tokens?|tokens?\s*(?:per minute|/min|limit)|too many tokens|prompt is too long|(?:maximum )?context (?:length|size)|maximum context)\b")
-_NON_BYTE_MAX_SIZE = re.compile(r"maximum size (?:allowed for\b|of \d+\s+(?!bytes?\b|[kmg]i?b\b))")
+_TOKEN_QUOTA = re.compile(r"\(tpm\)|\btokens?\s*(?:per minute|/min)\b")
+_NON_BYTE_MAX_SIZE =re.compile(r"maximum size (?:allowed for\b|of \d+\s+(?!bytes?\b|[kmg]i?b\b))")
 _REQUEST_WORDS = {"request", "requestsize", "byte", "bytes"}
 # A 413 naming bytes stays a byte cap even with token/throttle words ("error code: 413" rides on every proxied 413).
 _BYTE_QUANTITY = re.compile(r"\b\d+(?:\.\d+)?\s*(?:bytes?|[kmg]i?b)\b")
@@ -624,6 +625,9 @@ _V_POLICY_BLOCKED = _v(_R.provider_policy_blocked, **_ABORT_FALLBACK)
 _V_SSL_CERT = _v(_R.ssl_cert_verification, **_ABORT_FALLBACK)
 _V_CONTEXT_OVERFLOW = _v(_R.context_overflow, should_compress=True)
 _V_PAYLOAD_TOO_LARGE = _v(_R.payload_too_large, should_compress=True)
+# A per-minute token quota sent as a 413 (Groq TPM) is that provider's limit, not the model's window: the
+# next provider comes first (a fresh cron turn has nothing to compact), compaction when none is left.
+_V_TOKEN_QUOTA = _v(_R.context_overflow, should_compress=True, should_fallback=True)
 _V_OVERLOADED, _V_SERVER_ERROR, _V_TIMEOUT, _V_UNKNOWN = map(_v, (_R.overloaded, _R.server_error, _R.timeout, _R.unknown))
 _V_IMAGE_TOO_LARGE, _V_IMAGE_CORRUPT = _v(_R.image_too_large), _v(_R.image_corrupt)
 _V_MULTIMODAL, _V_INVALID_ENCRYPTED = _v(_R.multimodal_tool_content_unsupported), _v(_R.invalid_encrypted_content)
@@ -1416,6 +1420,17 @@ def _status_404(c: _Ctx) -> Verdict:
     return _V_MODEL_NOT_FOUND if _model_id_missing_known_prefix(c.model_slug, c.provider_slug) else _V_UNKNOWN
 
 
+def _status_413(c: _Ctx) -> Verdict:
+    # A 413 names a size, not which one: bytes shrink, token wording compacts, a throttle backs off.
+    if _BYTE_QUANTITY.search(c.msg) or any(p in c.msg for p in _PAYLOAD_TOO_LARGE_PATTERNS if p != "error code: 413"):
+        return _V_PAYLOAD_TOO_LARGE
+    if _TOKEN_QUOTA.search(c.msg):
+        return _V_TOKEN_QUOTA
+    if _TOKEN_COUNT.search(c.msg):
+        return _V_CONTEXT_OVERFLOW
+    return _V_RATE_LIMIT if any(p in c.msg for p in _RATE_LIMIT_PATTERNS) else _V_PAYLOAD_TOO_LARGE
+
+
 def _status_429(c: _Ctx) -> Verdict:
     # A structured billing code is decisive: LiteLLM stamps
     # ``terminal_quota_exhausted`` (a hard cap, not throttling) on 429s, and
@@ -1694,10 +1709,7 @@ def _status_401(c: _Ctx) -> Verdict:
 _STATUS_HANDLERS: dict[int, Callable[[_Ctx], Verdict]] = {
     400: _classify_400, 401: _status_401,
     402: lambda c: _classify_402(c.msg, dict, c.code if _is_nous_route(c) else "", c.body),
-    403: _status_403, 404: _status_404, 408: lambda c: _V_TIMEOUT,
-    413: lambda c: (_V_PAYLOAD_TOO_LARGE if _BYTE_QUANTITY.search(c.msg) or any(p in c.msg for p in _PAYLOAD_TOO_LARGE_PATTERNS if p != "error code: 413")
-                    else _V_CONTEXT_OVERFLOW if _TOKEN_COUNT.search(c.msg)  # token wording compacts (Groq 413 TPM)
-                    else _V_RATE_LIMIT if any(p in c.msg for p in _RATE_LIMIT_PATTERNS) else _V_PAYLOAD_TOO_LARGE),
+    403: _status_403, 404: _status_404, 408: lambda c: _V_TIMEOUT, 413: _status_413,
     422: lambda c: _classify_image_tool_422(c),
     429: _status_429, 500: _status_5xx, 502: _status_5xx,
     503: lambda c: _first_match(_RESPONSE_SIZE.sub(" ", c.msg), _OVERFLOW_AS_5XX_RULES) or _V_OVERLOADED,

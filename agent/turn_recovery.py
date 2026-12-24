@@ -1712,6 +1712,22 @@ def _eager_fallback_status(classified: Any, is_upstream: bool, is_transport_fail
     return "⚠️ Rate limited — switching to fallback provider..."
 
 
+def _fall_back_on_token_quota(agent: Any, classified: Any, error_msg: str, error_context: Any) -> bool:
+    """Leave a provider whose per-minute token quota rejected the request as too large (Groq 413 TPM).
+    False with no provider left: overflow recovery then compacts the history to fit the quota."""
+    if (
+        classified.reason != FailoverReason.context_overflow or not classified.should_fallback
+        or agent._fallback_index >= len(agent._fallback_chain)
+    ):
+        return False
+    from agent.fallback_notice import record_fallback_trigger
+    # A rate limit to the chain: it benches the primary and the notice names the quota.
+    record_fallback_trigger(agent, FailoverReason.rate_limit, error_msg)
+    agent._buffer_diagnostic_status("⚠️ Token quota too small for this request — switching to fallback provider...")
+    reset_at = error_context.get("reset_at") if isinstance(error_context, dict) else None
+    return agent._try_activate_fallback(reason=FailoverReason.rate_limit, reset_at=reset_at)
+
+
 def activate_codex_app_server_fallback(agent: Any, result: dict[str, Any]) -> bool:
     """The codex app-server runtime reports a failed turn as ``result["error"]`` text instead of
     raising, so the generic classify -> ``fallback_providers`` chain never saw it (#71633).
@@ -1815,6 +1831,9 @@ def route_classified_error(
         retry_count = 0
         compression_attempts = 0
         return _verdict("break")
+
+    if _fall_back_on_token_quota(agent, classified, error_msg, error_context):
+        return _fallback_break()
 
     # ``compression.enabled: false`` forbids every automatic trigger, incl. these
     # overflow recovery paths; error out. Output-cap errors exempt.
