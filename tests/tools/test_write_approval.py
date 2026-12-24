@@ -208,6 +208,71 @@ def test_handle_approve_all(hermes_home):
     assert wa.pending_count("memory") == 0
     assert len(store.user_entries) == 2
 
+
+@pytest.fixture
+def recording_provider(hermes_home, monkeypatch):
+    """``memory.provider`` set to a fake: holographic left core for a catalog plugin, and these tests
+    are about the approve -> external-provider mirror, not about any one plugin being installed."""
+    import hermes_cli.config as cfg
+    from tests.agent.test_memory_write_bridge import _RecordingProvider
+
+    c = cfg.load_config()
+    c.setdefault("memory", {})["provider"] = "recording"
+    cfg.save_config(c)
+    provider = _RecordingProvider()
+    monkeypatch.setattr("plugins.memory.load_memory_provider", lambda name: provider)
+    return provider
+
+
+def test_handle_approve_mirrors_to_configured_external_provider(recording_provider):
+    """#118xxx: /memory approve applied straight against a fresh on-disk store, bypassing
+    the agent loop's notify_memory_tool_write bridge entirely — an approved write reached
+    MEMORY.md/USER.md but never the configured external memory.provider. Regression for the
+    MemoryManager.build_standalone() fix in _approve()."""
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore(); store.load_from_disk()
+    versions = []
+    for content in ("mirrored fact", "second fact"):
+        wa.stage_write("memory", {"action": "add", "target": "memory", "content": content},
+                       summary=content, origin="foreground")
+        out = commands.handle_pending_subcommand(wa.MEMORY, ["approve", "all"], memory_store=store)
+        assert "Approved 1" in out
+        versions.append(store.committed_version("memory"))
+
+    assert [(c["action"], c["target"], c["content"]) for c in recording_provider.calls] == [
+        ("add", "memory", "mirrored fact"), ("add", "memory", "second fact"),
+    ]
+    assert [c["metadata"]["scope_version"] for c in recording_provider.calls] == versions
+
+
+def test_handle_approve_does_not_mirror_a_write_that_failed(recording_provider):
+    """Only successfully-committed ops reach the provider."""
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore(); store.load_from_disk()
+    # Bogus target -> apply fails, must not be counted as approved or mirrored.
+    wa.stage_write("memory", {"action": "add", "target": "not-a-real-target", "content": "x"},
+                   summary="x", origin="foreground")
+    out = commands.handle_pending_subcommand(wa.MEMORY, ["approve", "all"], memory_store=store)
+    assert "Approved 0" in out
+    assert "Failed" in out
+    assert recording_provider.calls == []
+
+
+def test_handle_approve_without_provider_configured_still_applies_locally(hermes_home):
+    """No memory.provider configured (the common case) must behave exactly as before —
+    build_standalone() returns None and the approve path is a no-op for mirroring."""
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore(); store.load_from_disk()
+    wa.stage_write("memory", {"action": "add", "target": "user", "content": "local only"},
+                   summary="local only", origin="foreground")
+    out = commands.handle_pending_subcommand(wa.MEMORY, ["approve", "all"], memory_store=store)
+    assert "Approved 1" in out
+    assert store.user_entries == ["local only"]
+
+
 def test_handle_approve_surfaces_overwritten_entry(hermes_home):
     """#117952: on the /memory approve surface a partial-entry replace must show the
     approver the FULL entry it overwrote — the store's replaced_entries field used to be

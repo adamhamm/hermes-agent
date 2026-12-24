@@ -281,3 +281,52 @@ def test_memory_bridge_captures_version_from_own_commit_not_later_or_failed_writ
         store.add('memory', 'Should Not Persist')
     assert store.committed_version('memory') == before_version
     assert store.memory_entries == ['Fact A']
+
+
+# ---------------------------------------------------------------------------
+# MemoryManager.build_standalone — used by /memory approve (no live agent) to
+# reach the same external-provider mirror the agent loop gets for free via
+# agent._memory_manager. See hermes_cli/write_approval_commands.py::_approve.
+# ---------------------------------------------------------------------------
+
+def _configure_provider(monkeypatch, tmp_path, name=None):
+    home = tmp_path / ".hermes"
+    home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    if name:
+        from hermes_cli import config as cfg
+        c = cfg.load_config()
+        c.setdefault("memory", {})["provider"] = name
+        cfg.save_config(c)
+
+
+def test_build_standalone_returns_none_when_no_provider_configured(monkeypatch, tmp_path):
+    _configure_provider(monkeypatch, tmp_path)
+    assert MemoryManager.build_standalone(session_id="s1") is None
+
+
+def test_build_standalone_returns_none_when_provider_unavailable(monkeypatch, tmp_path):
+    _configure_provider(monkeypatch, tmp_path, "nonexistent-provider-xyz")
+    assert MemoryManager.build_standalone(session_id="s1") is None
+
+
+def test_build_standalone_loads_and_initializes_configured_provider(monkeypatch, tmp_path):
+    _configure_provider(monkeypatch, tmp_path, "recording")
+    initialized = {}
+
+    class _Initialized(_RecordingProvider):
+        def initialize(self, session_id: str, **kwargs) -> None:
+            initialized.update(kwargs, session_id=session_id)
+
+    # holographic left core for a catalog plugin, so a real bundled provider is not guaranteed
+    # here; drive the loader with the recording fake instead.
+    monkeypatch.setattr("plugins.memory.load_memory_provider", lambda name: _Initialized())
+
+    mgr = MemoryManager.build_standalone(session_id="s1")
+    assert mgr is not None
+    try:
+        assert [p.name for p in mgr.providers] == ["recording"]
+        assert initialized["session_id"] == "s1"
+        assert initialized["hermes_home"] == str(tmp_path / ".hermes")
+    finally:
+        mgr.shutdown_all()

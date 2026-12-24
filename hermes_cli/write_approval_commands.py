@@ -7,6 +7,7 @@ import json
 from typing import List, Optional
 
 from approval import write_approval as wa
+from tools.memory_tool_store import consume_last_committed_scope_version, reset_last_committed_scope_version
 
 
 def _fmt_state(subsystem: str) -> str:
@@ -76,9 +77,19 @@ def _approve(subsystem: str, rest: list[str], memory_store) -> str:
             return f"No pending {subsystem} write with id '{target}'."
         targets = [rec]
 
+    # Approval applies through a fresh on-disk store (no live agent here), so the external
+    # mirror that normally rides the agent loop's notify_memory_tool_write (agent/inline_tool_
+    # executors.py::_memory) never fires for this path — approved writes silently never reached
+    # the configured memory.provider. One manager, reused across this batch.
+    memory_manager = None
+    if subsystem == wa.MEMORY:
+        from agent.memory_manager import MemoryManager
+        memory_manager = MemoryManager.build_standalone(session_id=f"write-approval-{wa.MEMORY}")
+
     applied, failed, overwritten, patched, removed = 0, [], [], [], []
     warnings = []
     for rec in targets:
+        reset_last_committed_scope_version()
         ok, msg, result = _apply_one(subsystem, rec, memory_store)
         if ok:
             wa.discard_pending(subsystem, rec["id"])
@@ -88,8 +99,17 @@ def _approve(subsystem: str, rest: list[str], memory_store) -> str:
             overwritten.extend(f"  {rec['id']}: {text}" for text in _changed_entries(result, "replaced"))
             patched.extend(f"  {rec['id']}: {text}" for text in _changed_entries(result, "patched"))
             removed.extend(f"  {rec['id']}: {text}" for text in _changed_entries(result, "removed"))
+            if memory_manager is not None:
+                memory_manager.notify_memory_tool_write(
+                    result, rec.get("payload", {}),
+                    build_metadata=lambda origin=rec.get("origin", "foreground"), pid=rec["id"]:
+                        {"origin": origin, "pending_id": pid},
+                    scope_version=consume_last_committed_scope_version())
         else:
             failed.append(f"{rec['id']}: {msg}")
+
+    if memory_manager is not None:
+        memory_manager.shutdown_all()
 
     out = [f"Approved {applied} {subsystem} write(s)."]
     out.extend(warnings)

@@ -27,7 +27,8 @@ from agent.memory_cron_retention import CronRunRetention
 from session_rules.turns import sanitize_context
 from agent.memory_manager_tools import (inject_memory_provider_tools, memory_provider_tools_enabled,
                                         memory_provider_tools_exposed, normalize_tool_schema)
-from agent.memory_provider import MemoryProvider, PRE_COMPRESS_CHECKPOINT_API_VERSION, SessionMemory, ctx_bound, spawn_context_thread
+from agent.memory_provider import (MemoryProvider, PRE_COMPRESS_CHECKPOINT_API_VERSION, SessionMemory, ctx_bound,
+                                   is_core_memory_provider, spawn_context_thread)
 from session_rules.turns import extract_user_instruction_from_skill_message
 from hermes_constants import hermes_home_key
 from agent.hook_output_spill import get_spill_config, spill_if_oversized
@@ -905,6 +906,37 @@ class MemoryManager:
         if self.claim_teardown(session_end=False):
             self.flush_pending(timeout=10)
             self.shutdown_all()
+
+    @staticmethod
+    def build_standalone(session_id: str, *, platform: str = "cli",
+                         agent_context: str = "primary") -> Optional[MemoryManager]:
+        """Load+initialize the configured external memory provider (``memory.provider``)
+        with no live agent — for contexts that apply writes against a fresh on-disk store
+        (``/memory approve`` in the gateway/CLI/Desktop; see ``notify_memory_tool_write``'s
+        docstring for the live-agent path this mirrors). Returns None if unconfigured,
+        unavailable, or failed; never raises (approval must not fail on a provider hiccup).
+        """
+        try:
+            from agent.agent_init_memory_provider import resolve_memory_provider
+            from hermes_cli.config import load_config
+            from hermes_cli.profiles import get_active_profile_name
+            from tools.memory_tool import get_builtin_memory_config
+
+            provider_name = get_builtin_memory_config(load_config()).get("provider") or ""
+            if is_core_memory_provider(provider_name):
+                return None
+            provider = resolve_memory_provider(provider_name)
+            if provider is None:
+                return None
+            manager = MemoryManager()
+            manager.add_provider(provider)
+            served = manager.initialize_for_agent(
+                session_id=session_id, platform=platform, agent_context=agent_context,
+                agent_identity=get_active_profile_name(), agent_workspace="hermes")
+            return manager if served else None
+        except Exception as e:  # health: allow BLE001 -- the approved write already landed on disk; the mirror is best-effort
+            logger.warning("Standalone memory provider init failed: %s", e)
+            return None
 
     def shutdown_all(self) -> None:
         """Drain the background executor (bounded), then shut providers down in reverse order."""
