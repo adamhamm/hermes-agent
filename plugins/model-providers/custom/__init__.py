@@ -94,7 +94,12 @@ class CustomProfile(ProviderProfile):
             effort = (reasoning_config.get("effort") or "").strip().lower()
             if effort == "none" or reasoning_config.get("enabled", True) is False:
                 # See #14820. MiniMax-M4 / M3.1-Flash always think and 400 on "none", so they get the lowest level.
-                top_level["reasoning_effort"] = "low" if _always_thinks(ctx.get("model")) else "none"
+                # Groq's GPT-OSS family has no "none" either (low/medium/high only): omit the field so the
+                # model's own default applies, as the Responses transport does when a route lacks "none".
+                if not (is_groq_gpt_oss_model(ctx.get("model")) and base_url_host_matches(
+                    str(ctx.get("base_url") or ""), "api.groq.com"
+                )):
+                    top_level["reasoning_effort"] = "low" if _always_thinks(ctx.get("model")) else "none"
                 if _looks_like_ollama_endpoint(ctx.get("base_url")):
                     extra_body["think"] = False
             elif effort and is_groq_gpt_oss_model(ctx.get("model")) and base_url_host_matches(
