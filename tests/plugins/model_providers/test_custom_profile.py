@@ -205,7 +205,7 @@ class TestCustomReasoningWireShape:
         """
         from agent.reasoning_effort import GROQ_GPT_OSS_EFFORTS
 
-        eb, tl = custom_profile.build_api_kwargs_extras(
+        _eb, tl = custom_profile.build_api_kwargs_extras(
             reasoning_config={"enabled": True, "effort": "default"}, model="openai/gpt-oss-120b",
             base_url="https://api.groq.com/openai/v1",
         )
@@ -216,7 +216,7 @@ class TestCustomReasoningWireShape:
         """Same escape, via an unrecognized/garbage effort string rather than 'default'."""
         from agent.reasoning_effort import GROQ_GPT_OSS_EFFORTS
 
-        eb, tl = custom_profile.build_api_kwargs_extras(
+        _eb, tl = custom_profile.build_api_kwargs_extras(
             reasoning_config={"enabled": True, "effort": "banana"}, model="gpt-oss-20b",
             base_url="https://api.groq.com/openai/v1",
         )

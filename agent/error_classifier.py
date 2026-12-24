@@ -235,7 +235,7 @@ _BYTE_SIZE_OVERFLOW = re.compile(r"exceed|too large|too big|payload is below")
 # Token-cap / TPM wording (not a bare mention of "tokens" inside a byte cap like "Reduce images or tokens").
 _TOKEN_COUNT = re.compile(r"\(tpm\)|\b(?:\d[\d,]*[km]?\s*tokens?|tokens?\s*(?:per minute|/min|limit)|too many tokens|prompt is too long|(?:maximum )?context (?:length|size)|maximum context)\b")
 _TOKEN_QUOTA = re.compile(r"\(tpm\)|\btokens?\s*(?:per minute|/min)\b")
-_NON_BYTE_MAX_SIZE =re.compile(r"maximum size (?:allowed for\b|of \d+\s+(?!bytes?\b|[kmg]i?b\b))")
+_NON_BYTE_MAX_SIZE = re.compile(r"maximum size (?:allowed for\b|of \d+\s+(?!bytes?\b|[kmg]i?b\b))")
 _REQUEST_WORDS = {"request", "requestsize", "byte", "bytes"}
 # A 413 naming bytes stays a byte cap even with token/throttle words ("error code: 413" rides on every proxied 413).
 _BYTE_QUANTITY = re.compile(r"\b\d+(?:\.\d+)?\s*(?:bytes?|[kmg]i?b)\b")
